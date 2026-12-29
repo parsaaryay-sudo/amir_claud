@@ -4,6 +4,8 @@ import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'schema.dart';
 
+part 'cheques.dart';
+
 typedef Item = ({int product, int qty, int price, int discount});
 typedef Pay = ({int account, int amount});
 typedef _P = (int account, int amount, int? party, int? doc); // + debit, - credit
@@ -158,7 +160,7 @@ class Ledger {
   void reverse(int entry) => _tx(() {
     final rows = db.select('SELECT * FROM post WHERE entry_id=?', [entry]);
     final e = db.select('SELECT * FROM entry WHERE id=?', [entry]).first;
-    _need(e['kind'] != 'invoice' && e['reversal_of'] == null, 'use voidDoc');
+    _need(e['kind'] != 'invoice' && !(e['kind'] as String).startsWith('cheque') && e['reversal_of'] == null, 'use voidDoc');
     _post('reversal', [for (final r in rows) (r['account'] as int,
         (r['credit'] as int) - (r['debit'] as int), r['party_id'] as int?,
         r['doc_id'] as int?)], reversalOf: entry);

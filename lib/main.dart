@@ -1,9 +1,13 @@
 import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:printing/printing.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'extras.dart';
+import 'invoice_pdf.dart';
 import 'ledger.dart';
 import 'util.dart';
 
@@ -15,7 +19,7 @@ Future<void> main() async {
   dbPath = '${(await getApplicationDocumentsDirectory()).path}/acc.db';
   l = Ledger(dbPath, '-')..initUsers();
   ThemeData theme(Brightness b) => ThemeData(
-      colorSchemeSeed: const Color(0xff123a73), brightness: b);
+      fontFamily: 'Vazirmatn', colorSchemeSeed: const Color(0xff123a73), brightness: b);
   runApp(MaterialApp(
     theme: theme(Brightness.light),
     darkTheme: theme(Brightness.dark),
@@ -121,9 +125,14 @@ class _AppState extends State<App> {
           'سود ناخالص ماه': p.gross, 'سود خالص ماه': p.net,
           'صندوق': sum('account=1000'), 'بانک': sum('account=1010'),
           'مطالبات': sum('account=1100'), 'بدهی': -sum('account=2100'),
+          'چک‌های دریافتی': sum('account=1300'), 'چک‌های پرداختی': -sum('account=2300'),
         },
       }.entries)
         Card(child: ListTile(title: Text(c.key), trailing: Text(money(c.value)))),
+      if (role != 'seller')
+        Card(child: ListTile(
+            title: const Text('چک‌های سررسید شده یا تا ۷ روز آینده'),
+            trailing: Text('${l.db.select("SELECT 1 FROM cheque WHERE status='pending' AND due<=?", [today.add(const Duration(days: 7)).toUtc().toIso8601String()]).length}'))),
     ];
   }
 
@@ -153,13 +162,31 @@ class _AppState extends State<App> {
   }
 
   Future<void> invoiceMenu(int id) async {
+    final d = l.db.select('SELECT * FROM doc WHERE id=?', [id]).first;
+    final sale = d['sale'] == 1;
     final a = await pick(context, 'فاکتور $id', {
+      if (sale) 'print': 'چاپ / ذخیره PDF',
+      if (sale) 'share': 'ارسال PDF',
+      if (role != 'seller') 'cheque': 'تسویه با چک',
       'pay': 'دریافت / پرداخت',
       'adv': 'تسویه از پیش‌دریافت',
       if (role == 'admin') 'void': 'ابطال',
     });
     if (a == 'void') l.voidDoc(id);
     if (!mounted || a == null || a == 'void') return;
+    if (a == 'cheque') return chequeForm(context, incoming: sale, party: d['party_id'] as int, doc: id);
+    if (a == 'print' || a == 'share') {
+      final bytes = await invoicePdf(l, id, await rootBundle.load('assets/Vazirmatn-Regular.ttf'));
+      external = true;
+      try {
+        if (a == 'print') {
+          await Printing.layoutPdf(onLayout: (_) => bytes);
+        } else {
+          await Printing.sharePdf(bytes: bytes, filename: 'invoice-$id.pdf');
+        }
+      } finally { external = false; }
+      return;
+    }
     final v = await ask(context, 'مبلغ', a == 'adv'
         ? {'مبلغ': '${l.remaining(id)}'}
         : {'نقدی': '${l.remaining(id)}', 'بانک / کارت‌خوان': '0'});
@@ -187,7 +214,7 @@ class _AppState extends State<App> {
     if (v == null || !mounted) return;
     final end = fromShamsi(v[1]);
     final s = l.statement(id, fromShamsi(v[0]), DateTime(end.year, end.month, end.day, 23, 59, 59, 999));
-    const names = {'invoice': 'فاکتور', 'payment': 'دریافت/پرداخت', 'apply': 'تسویه از پیش‌دریافت', 'void': 'ابطال', 'reversal': 'برگشت سند'};
+    const names = {'invoice': 'فاکتور', 'payment': 'دریافت/پرداخت', 'apply': 'تسویه از پیش‌دریافت', 'void': 'ابطال', 'reversal': 'برگشت سند', 'cheque': 'ثبت چک', 'cheque_cleared': 'وصول چک', 'cheque_bounced': 'برگشت چک', 'cheque_endorsed': 'واگذاری چک'};
     final entry = await pick<int>(context, 'اول دوره: ${money(s.opening)}\nپایان: ${money(s.closing)}\n(مثبت = بدهکار)', {
       for (final r in s.rows)
         r['id'] as int: '${shamsi(DateTime.parse(r['at'] as String).toLocal())} ${names[r['kind']]}\n'
@@ -268,7 +295,9 @@ class _AppState extends State<App> {
             final v = await ask(context, 'هزینه از صندوق', {'مبلغ': ''});
             if (v != null) l.expense(number(v[0]), direct: kind);
           }),
+          if (role != 'seller') button('چک‌ها', () => cheques(context)),
           if (role == 'admin') ...[
+            button('مشخصات فروشنده', () => companyForm(context)),
             button('کاربر جدید', () async {
               final r = await pick(context, 'نقش', {'accountant': 'حسابدار', 'seller': 'فروشنده', 'admin': 'مدیر'});
               if (r == null || !mounted) return;
