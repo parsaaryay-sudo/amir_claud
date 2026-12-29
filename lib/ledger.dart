@@ -15,7 +15,7 @@ void _need(bool ok, String msg) { if (!ok) throw StateError(msg); }
 class Ledger {
   Ledger(String path, this.user) : db = sqlite3.open(path) { db.execute(schema); }
   final Database db;
-  final String user;
+  String user;
   int _depth = 0;
 
   T _tx<T>(T Function() f) {
