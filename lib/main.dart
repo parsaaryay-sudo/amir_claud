@@ -6,6 +6,7 @@ import 'package:printing/printing.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'biometric.dart';
 import 'extras.dart';
 import 'invoice_pdf.dart';
 import 'ledger.dart';
@@ -22,11 +23,9 @@ Future<void> main() async {
   dbPath = '${(await getApplicationDocumentsDirectory()).path}/acc.db';
   l = Ledger(dbPath, '-')..initUsers();
   loadUnit();
-  ThemeData theme(Brightness b) => ThemeData(
-      fontFamily: 'Vazirmatn', colorSchemeSeed: const Color(0xff1d4ed8), brightness: b);
   runApp(MaterialApp(
-    theme: theme(Brightness.light),
-    darkTheme: theme(Brightness.dark),
+    theme: appTheme(Brightness.light),
+    darkTheme: appTheme(Brightness.dark),
     locale: const Locale('fa'),
     supportedLocales: const [Locale('fa')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -101,12 +100,13 @@ class _AppState extends State<App> {
     if (mounted) setState(() {});
   }
 
-  Widget button(String text, Future<void> Function() f) => Padding(
-      padding: const EdgeInsets.all(6),
-      child: FilledButton(
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50),
-              backgroundColor: palette[1], foregroundColor: Colors.white),
-          onPressed: () => run(f), child: Text(text)));
+  Widget button(String text, Future<void> Function() f) =>
+      tile(text.length, iconFor(text), text, '', onTap: () => run(f));
+
+  ImageProvider? photo(String kind, int id) {
+    final b = l.image(kind, id);
+    return b == null ? null : ResizeImage(MemoryImage(b), width: 150);
+  }
 
   Future<void> signIn() async {
     final first = !l.hasUsers;
@@ -132,7 +132,6 @@ class _AppState extends State<App> {
         [iso(from), iso(to ?? DateTime(2200))]);
     final p = l.profit(month, now);
     final cards = [
-      ('فروش امروز', sales(today), Icons.today),
       ('فروش ماه', sales(month), Icons.calendar_month),
       if (role != 'seller') ...[
         ('سود ناخالص ماه', p.gross, Icons.trending_up),
@@ -149,13 +148,16 @@ class _AppState extends State<App> {
     final due = l.db.select("SELECT 1 FROM cheque WHERE status='pending' AND due<=?",
         [iso(today.add(const Duration(days: 7)))]).length;
     return [
+      hero('فروش امروز', money(sales(today)), 'فروش این ماه: ${money(sales(month))}'),
+      const SizedBox(height: 8),
+      button('فاکتور جدید', newInvoice),
       if (role != 'seller') button('هشدارها و تحلیل‌های هوشمند', () => analysis(context)),
       if (role != 'seller' && due > 0)
         tile(6, Icons.notifications_active, '$due چک نزدیک سررسید', 'تا ۷ روز آینده یا گذشته', onTap: () => run(() => cheques(context))),
       GridView.count(
           shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
           crossAxisCount: MediaQuery.sizeOf(context).width > 600 ? 4 : 2,
-          mainAxisSpacing: 10, crossAxisSpacing: 10, childAspectRatio: 1.35,
+          mainAxisSpacing: 10, crossAxisSpacing: 10, childAspectRatio: 1.12,
           children: [for (var i = 0; i < cards.length; i++)
             statCard(cards[i].$1, money(cards[i].$2), cards[i].$3, palette[i % palette.length])]),
       const SizedBox(height: 10),
@@ -246,7 +248,12 @@ class _AppState extends State<App> {
   }
 
   Future<void> partyMenu(int id) async {
-    final a = await pick(context, 'طرف حساب', {'st': 'دفتر حساب', 'adv': 'ثبت پیش‌دریافت', 'edit': 'مشاهده و ویرایش مشخصات'});
+    final a = await pick(context, 'طرف حساب', {'st': 'دفتر حساب', 'adv': 'ثبت پیش‌دریافت', 'edit': 'مشاهده و ویرایش مشخصات', 'image': 'افزودن / تغییر عکس'});
+    if (a == 'image') {
+      final bytes = await pickImage();
+      if (bytes != null) l.setImage('party', id, bytes);
+      return;
+    }
     if (a == 'edit' && mounted) return editForm(context, 'party', id);
     if (a == null || !mounted) return;
     if (a == 'adv') {
@@ -298,6 +305,7 @@ class _AppState extends State<App> {
       l = Ledger(dbPath, '-')..initUsers();
       loadUnit();
     }
+    if (bioFile.existsSync()) bioFile.deleteSync();
     role = null;
   }
 
@@ -305,14 +313,24 @@ class _AppState extends State<App> {
   Widget build(BuildContext context) {
     if (role == null) {
       return Scaffold(body: Container(
-          decoration: BoxDecoration(gradient: gradient(palette[0])),
-          padding: const EdgeInsets.all(32),
-          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            const Icon(Icons.water_drop, size: 96, color: Colors.white),
-            const Text('حسابداری و مدیریت فروش', style: TextStyle(color: Colors.white, fontSize: 22)),
-            const SizedBox(height: 40),
-            button('ورود', signIn),
-          ])));
+          decoration: const BoxDecoration(gradient: brand),
+          alignment: Alignment.center, padding: const EdgeInsets.all(28),
+          child: Card(child: Padding(padding: const EdgeInsets.all(28), child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const CircleAvatar(radius: 46, backgroundColor: blue, child: Icon(Icons.water_drop, size: 52, color: Colors.white)),
+            const SizedBox(height: 16),
+            const Text('حسابداری و مدیریت فروش', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 28),
+            FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52), backgroundColor: blue, foregroundColor: Colors.white),
+                onPressed: () => run(signIn), icon: const Icon(Icons.lock_open), label: const Text('ورود با رمز')),
+            if (bioFile.existsSync()) ...[
+              const SizedBox(height: 16),
+              IconButton(iconSize: 64, color: teal, tooltip: 'ورود با اثر انگشت',
+                  icon: const Icon(Icons.fingerprint),
+                  onPressed: () => run(() async { role = await bioLogin(); tab = 0; })),
+              const Text('ورود با اثر انگشت'),
+            ],
+          ])))));
     }
     final List<Widget> body = switch (tab) {
       0 => dashboard(),
@@ -323,7 +341,7 @@ class _AppState extends State<App> {
             if (found(l.details('product', r['id'] as int).values))
               tile(3, Icons.water_drop, '${r['name']}',
                   'موجودی ${(r['qty'] as int) / 1000} ${l.details('product', r['id'] as int)['unit'] ?? ''}',
-                  picture: l.image('product', r['id'] as int) == null ? null : MemoryImage(l.image('product', r['id'] as int)!),
+                  picture: photo('product', r['id'] as int),
                   onTap: () => run(() => productMenu(r['id'] as int))),
         ],
       2 => [
@@ -333,6 +351,7 @@ class _AppState extends State<App> {
             if (found(l.details('party', r['id'] as int).values))
               tile(1, Icons.person, '${r['name']}',
                   '${l.details('party', r['id'] as int)['phone'] ?? ''}  مانده ${money(l.balance(r['id'] as int))}',
+                  picture: photo('party', r['id'] as int),
                   onTap: () => run(() => partyMenu(r['id'] as int))),
         ],
       3 => [
@@ -384,15 +403,19 @@ class _AppState extends State<App> {
             button('پشتیبان‌گیری', backup),
             button('بازیابی (جایگزین همه اطلاعات)', restore),
           ],
+          button(bioFile.existsSync() ? 'غیرفعال کردن اثر انگشت' : 'فعال‌سازی ورود با اثر انگشت', toggleBio),
           button('خروج', () async => role = null),
         ],
     };
     return Scaffold(
       appBar: AppBar(
-          foregroundColor: Colors.white,
-          flexibleSpace: Container(decoration: BoxDecoration(gradient: gradient(palette[tab]))),
-          title: Text('${l.user} | ${shamsi(DateTime.now())}')),
-      body: ListView(padding: const EdgeInsets.all(8), children: body),
+          foregroundColor: Colors.white, centerTitle: true,
+          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(bottom: Radius.circular(24))),
+          flexibleSpace: Container(decoration: const BoxDecoration(gradient: brand,
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(24)))),
+          title: Text('${l.user} | ${shamsi(DateTime.now())}', style: const TextStyle(fontSize: 17))),
+      body: AnimatedSwitcher(duration: const Duration(milliseconds: 250),
+          child: ListView(key: ValueKey(tab), padding: const EdgeInsets.all(12), children: body)),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (i) => setState(() { tab = i; query = ''; }),

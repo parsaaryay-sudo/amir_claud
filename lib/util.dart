@@ -59,6 +59,10 @@ extension Auth on Ledger {
     db.execute("INSERT INTO audit(at,user,action,after) VALUES(?,?,'user.create',?)",
         [DateTime.now().toUtc().toIso8601String(), user, '$name:$role']);
   }
+  String? roleOf(String name) {
+    final r = db.select('SELECT role FROM app_user WHERE name=?', [name]);
+    return r.isEmpty ? null : r.first['role'] as String;
+  }
   String? login(String name, String pin) {
     final r = db.select('SELECT * FROM app_user WHERE name=?', [name]);
     if (r.isEmpty || _hash(pin, r.first['salt'] as String) != r.first['hash']) return null;
