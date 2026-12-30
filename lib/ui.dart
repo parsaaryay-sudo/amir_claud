@@ -16,10 +16,11 @@ Widget statCard(String title, String value, IconData icon, Color color) => Conta
       FittedBox(child: Text(value, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold))),
     ]));
 
-Widget tile(int n, IconData icon, String title, String sub, {VoidCallback? onTap}) => Card(
+Widget tile(int n, IconData icon, String title, String sub, {VoidCallback? onTap, ImageProvider? picture}) => Card(
     child: ListTile(
         leading: CircleAvatar(backgroundColor: palette[n % palette.length],
-            child: Icon(icon, color: Colors.white)),
+            backgroundImage: picture,
+            child: picture == null ? Icon(icon, color: Colors.white) : null),
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
         subtitle: Text(sub), onTap: onTap));
 

@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'extras.dart';
 import 'invoice_pdf.dart';
 import 'ledger.dart';
+import 'manage.dart';
 import 'report_page.dart';
 import 'ui.dart';
 import 'util.dart';
@@ -52,7 +53,7 @@ Future<List<String>?> ask(BuildContext context, String title, Map<String, String
         TextFormField(controller: c[i],
             obscureText: fields.keys.elementAt(i).contains('PIN'),
             decoration: InputDecoration(labelText: fields.keys.elementAt(i)),
-            validator: (v) => v!.trim().isEmpty ? 'لازم است' : null),
+            validator: (v) => v!.trim().isEmpty && !fields.keys.elementAt(i).contains('اختیاری') ? 'لازم است' : null),
     ]))),
     actions: [
       TextButton(onPressed: () => Navigator.pop(x), child: const Text('انصراف')),
@@ -148,6 +149,7 @@ class _AppState extends State<App> {
     final due = l.db.select("SELECT 1 FROM cheque WHERE status='pending' AND due<=?",
         [iso(today.add(const Duration(days: 7)))]).length;
     return [
+      if (role != 'seller') button('هشدارها و تحلیل‌های هوشمند', () => analysis(context)),
       if (role != 'seller' && due > 0)
         tile(6, Icons.notifications_active, '$due چک نزدیک سررسید', 'تا ۷ روز آینده یا گذشته', onTap: () => run(() => cheques(context))),
       GridView.count(
@@ -162,18 +164,20 @@ class _AppState extends State<App> {
     ];
   }
 
-  Future<void> productForm(Map<String, dynamic>? r) async {
-    final List<Map<String, dynamic>> old = r == null ? []
-        : l.db.select('SELECT * FROM product_price WHERE product_id=?', [r['id']]);
-    final v = await ask(context, r == null ? 'محصول جدید' : '${r['name']}', {
-      if (r == null) ...{'نام': '', 'کد SKU': ''},
-      'هزینه تولید هر واحد ($unitName)': old.isEmpty ? '' : edit(old.first['cost'] as int),
-      'قیمت فروش ($unitName)': old.isEmpty ? '' : edit(old.first['price'] as int),
-    });
-    if (v == null) return;
-    final cost = number(v[v.length - 2]), price = number(v.last);
-    final id = r == null ? l.addProduct(v[0], v[1]) : r['id'] as int;
-    l.setPrice(id, cost, price);
+  String query = '';
+  String norm(String s) => latin(s).replaceAll('ي', 'ی').replaceAll('ك', 'ک').toLowerCase();
+  bool found(Iterable<Object?> values) => norm(values.join(' ')).contains(norm(query));
+  Widget searchBox() => Padding(padding: const EdgeInsets.all(6), child: TextField(
+      key: ValueKey(tab), onChanged: (v) => setState(() => query = v),
+      decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'جست‌وجو', border: OutlineInputBorder())));
+
+  Future<void> productMenu(int id) async {
+    final a = await pick(context, 'محصول', {'edit': 'مشاهده و ویرایش', 'image': 'تغییر تصویر'});
+    if (a == 'edit' && mounted) return editForm(context, 'product', id);
+    if (a == 'image') {
+      final bytes = await pickImage();
+      if (bytes != null) l.setImage('product', id, bytes);
+    }
   }
 
   Future<void> newInvoice() async {
@@ -189,8 +193,7 @@ class _AppState extends State<App> {
       final id = await pick(context, 'کالا',
           {for (final r in rows('SELECT * FROM product')) r['id'] as int: r['name'] as String});
       if (id == null || !mounted) break;
-      final price = rows('SELECT * FROM product_price').where((r) => r['product_id'] == id);
-      final v = await ask(context, 'ردیف', {'تعداد': '1', 'قیمت واحد ($unitName)': sale && price.isNotEmpty ? edit(price.first['price'] as int) : '', 'تخفیف ردیف': '0'});
+      final v = await ask(context, 'ردیف', {'تعداد': '1', 'قیمت واحد ($unitName)': '', 'تخفیف ردیف': '0'});
       if (v == null) break;
       items.add((product: id, qty: (double.parse(latin(v[0])) * 1000).round(),
           price: number(v[1]), discount: number(v[2])));
@@ -243,7 +246,8 @@ class _AppState extends State<App> {
   }
 
   Future<void> partyMenu(int id) async {
-    final a = await pick(context, 'طرف حساب', {'st': 'دفتر حساب', 'adv': 'ثبت پیش‌دریافت'});
+    final a = await pick(context, 'طرف حساب', {'st': 'دفتر حساب', 'adv': 'ثبت پیش‌دریافت', 'edit': 'مشاهده و ویرایش مشخصات'});
+    if (a == 'edit' && mounted) return editForm(context, 'party', id);
     if (a == null || !mounted) return;
     if (a == 'adv') {
       final v = await ask(context, 'پیش‌دریافت', {'مبلغ': '', 'حساب (1000 صندوق، 1010 بانک)': '1000'});
@@ -313,23 +317,29 @@ class _AppState extends State<App> {
     final List<Widget> body = switch (tab) {
       0 => dashboard(),
       1 => [
-          button('محصول جدید', () => productForm(null)),
+          button('محصول جدید', () => editForm(context, 'product', null)),
+          searchBox(),
           for (final r in rows('SELECT * FROM product'))
-            tile(3, Icons.water_drop, '${r['name']}', 'موجودی ${(r['qty'] as int) / 1000}',
-                onTap: () => run(() => productForm(r))),
+            if (found(l.details('product', r['id'] as int).values))
+              tile(3, Icons.water_drop, '${r['name']}',
+                  'موجودی ${(r['qty'] as int) / 1000} ${l.details('product', r['id'] as int)['unit'] ?? ''}',
+                  picture: l.image('product', r['id'] as int) == null ? null : MemoryImage(l.image('product', r['id'] as int)!),
+                  onTap: () => run(() => productMenu(r['id'] as int))),
         ],
       2 => [
-          button('شخص جدید', () async {
-            final v = await ask(context, 'شخص', {'نام': '', 'سقف اعتبار (۰ = بدون سقف)': '0'});
-            if (v != null) l.addParty(v[0], creditLimit: number(v[1]) == 0 ? null : number(v[1]));
-          }),
+          button('شخص جدید', () => editForm(context, 'party', null)),
+          searchBox(),
           for (final r in rows('SELECT * FROM party'))
-            tile(1, Icons.person, '${r['name']}', 'مانده ${money(l.balance(r['id'] as int))}',
-                onTap: () => run(() => partyMenu(r['id'] as int))),
+            if (found(l.details('party', r['id'] as int).values))
+              tile(1, Icons.person, '${r['name']}',
+                  '${l.details('party', r['id'] as int)['phone'] ?? ''}  مانده ${money(l.balance(r['id'] as int))}',
+                  onTap: () => run(() => partyMenu(r['id'] as int))),
         ],
       3 => [
           button('فاکتور جدید', newInvoice),
+          searchBox(),
           for (final r in rows('SELECT d.*,p.name FROM doc d JOIN party p ON p.id=d.party_id ORDER BY d.id DESC'))
+            if (found([r['id'], r['name'], shamsi(DateTime.parse(r['at'] as String).toLocal())]))
             Card(child: ListTile(
                 leading: CircleAvatar(
                     backgroundColor: r['void'] == 1 ? Colors.grey : palette[r['sale'] == 1 ? 4 : 5],
@@ -344,12 +354,9 @@ class _AppState extends State<App> {
             final v = await ask(context, 'هزینه تولید از صندوق', {'مبلغ': ''});
             if (v != null) l.productionCost(number(v[0]));
           }),
-          if (role != 'seller') button('ثبت هزینه', () async {
-            final kind = await pick(context, 'نوع هزینه', {true: 'مستقیم', false: 'عمومی'});
-            if (kind == null || !mounted) return;
-            final v = await ask(context, 'هزینه از صندوق', {'مبلغ': ''});
-            if (v != null) l.expense(number(v[0]), direct: kind);
-          }),
+          if (role != 'seller') button('ثبت هزینه', () => newExpense(context)),
+          if (role != 'seller') button('هزینه‌ها و رسیدها', () => expenses(context)),
+          if (role == 'admin') button('تاریخچه تغییرات', () => history(context)),
           if (role != 'seller') button('گزارش‌ها و خروجی Excel', () => openReports(context)),
           if (role != 'seller') button('صندوق و بانک', () async {
             final k = await pick(context, 'عملیات', {
@@ -388,7 +395,7 @@ class _AppState extends State<App> {
       body: ListView(padding: const EdgeInsets.all(8), children: body),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
-        onDestinationSelected: (i) => setState(() => tab = i),
+        onDestinationSelected: (i) => setState(() { tab = i; query = ''; }),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.dashboard), label: 'داشبورد'),
           NavigationDestination(icon: Icon(Icons.inventory), label: 'کالا'),

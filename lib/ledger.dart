@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'schema.dart';
 
+part 'catalog.dart';
 part 'cheques.dart';
 
 typedef Item = ({int product, int qty, int price, int discount});

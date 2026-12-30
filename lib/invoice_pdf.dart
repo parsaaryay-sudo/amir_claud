@@ -34,6 +34,7 @@ Future<Uint8List> invoicePdf(Ledger l, int id, ByteData fontData) async {
       pw.Text('فروشنده: ${company['name'] ?? '-'}  تلفن: ${company['phone'] ?? '-'}'),
       pw.Text('نشانی: ${company['address'] ?? '-'}  کد اقتصادی: ${company['code'] ?? '-'}'),
       pw.Text('خریدار: ${d['name']}'),
+      pw.Text('تلفن: ${l.details('party', d['party_id'] as int)['phone'] ?? '-'}  نشانی: ${l.details('party', d['party_id'] as int)['address'] ?? '-'}'),
       pw.SizedBox(height: 12),
       pw.TableHelper.fromTextArray(headers: ['مبلغ', 'تخفیف', 'قیمت واحد', 'تعداد', 'کالا'], data: data),
       pw.SizedBox(height: 12),
