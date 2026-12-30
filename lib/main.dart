@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'extras.dart';
 import 'invoice_pdf.dart';
 import 'ledger.dart';
+import 'ui.dart';
 import 'util.dart';
 
 late Ledger l;
@@ -95,7 +96,10 @@ class _AppState extends State<App> {
 
   Widget button(String text, Future<void> Function() f) => Padding(
       padding: const EdgeInsets.all(6),
-      child: FilledButton(onPressed: () => run(f), child: Text(text)));
+      child: FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50),
+              backgroundColor: palette[text.length % palette.length], foregroundColor: Colors.white),
+          onPressed: () => run(f), child: Text(text)));
 
   Future<void> signIn() async {
     final first = !l.hasUsers;
@@ -116,24 +120,54 @@ class _AppState extends State<App> {
     final now = DateTime.now(), j = jalali(now);
     final today = DateTime(now.year, now.month, now.day);
     final month = fromShamsi('${j.y}/${j.m}/1');
-    int sales(DateTime from) => -sum('account=4000 AND e.at>=?', [from.toUtc().toIso8601String()]);
+    String iso(DateTime t) => t.toUtc().toIso8601String();
+    int sales(DateTime from, [DateTime? to]) => -sum('account=4000 AND e.at>=? AND e.at<?',
+        [iso(from), iso(to ?? DateTime(2200))]);
     final p = l.profit(month, now);
-    return [
-      for (final c in {
-        'فروش امروز': sales(today), 'فروش ماه': sales(month),
-        if (role != 'seller') ...{
-          'سود ناخالص ماه': p.gross, 'سود خالص ماه': p.net,
-          'صندوق': sum('account=1000'), 'بانک': sum('account=1010'),
-          'مطالبات': sum('account=1100'), 'بدهی': -sum('account=2100'),
-          'چک‌های دریافتی': sum('account=1300'), 'چک‌های پرداختی': -sum('account=2300'),
-        },
-      }.entries)
-        Card(child: ListTile(title: Text(c.key), trailing: Text(money(c.value)))),
-      if (role != 'seller')
-        Card(child: ListTile(
-            title: const Text('چک‌های سررسید شده یا تا ۷ روز آینده'),
-            trailing: Text('${l.db.select("SELECT 1 FROM cheque WHERE status='pending' AND due<=?", [today.add(const Duration(days: 7)).toUtc().toIso8601String()]).length}'))),
+    final cards = [
+      ('فروش امروز', sales(today), Icons.today),
+      ('فروش ماه', sales(month), Icons.calendar_month),
+      if (role != 'seller') ...[
+        ('سود ناخالص ماه', p.gross, Icons.trending_up),
+        ('سود خالص ماه', p.net, Icons.savings),
+        ('صندوق', sum('account=1000'), Icons.account_balance_wallet),
+        ('بانک', sum('account=1010'), Icons.account_balance),
+        ('مطالبات', sum('account=1100'), Icons.call_received),
+        ('بدهی', -sum('account=2100'), Icons.call_made),
+        ('چک دریافتی', sum('account=1300'), Icons.receipt_long),
+        ('چک پرداختی', -sum('account=2300'), Icons.payments),
+      ],
     ];
+    final days = [for (var i = 6; i >= 0; i--) DateTime(now.year, now.month, now.day - i)];
+    final due = l.db.select("SELECT 1 FROM cheque WHERE status='pending' AND due<=?",
+        [iso(today.add(const Duration(days: 7)))]).length;
+    return [
+      if (role != 'seller' && due > 0)
+        tile(6, Icons.notifications_active, '$due چک نزدیک سررسید', 'تا ۷ روز آینده یا گذشته', onTap: () => run(() => cheques(context))),
+      GridView.count(
+          shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
+          crossAxisCount: MediaQuery.sizeOf(context).width > 600 ? 4 : 2,
+          mainAxisSpacing: 10, crossAxisSpacing: 10, childAspectRatio: 1.35,
+          children: [for (var i = 0; i < cards.length; i++)
+            statCard(cards[i].$1, money(cards[i].$2), cards[i].$3, palette[i % palette.length])]),
+      const SizedBox(height: 10),
+      salesChart([for (final d in days)
+        (label: '${jalali(d).d}', value: sales(d, DateTime(d.year, d.month, d.day + 1)))]),
+    ];
+  }
+
+  Future<void> productForm(Map<String, dynamic>? r) async {
+    final List<Map<String, dynamic>> old = r == null ? []
+        : l.db.select('SELECT * FROM product_price WHERE product_id=?', [r['id']]);
+    final v = await ask(context, r == null ? 'محصول جدید' : '${r['name']}', {
+      if (r == null) ...{'نام': '', 'کد SKU': ''},
+      'هزینه تولید هر واحد (ریال)': old.isEmpty ? '' : '${old.first['cost']}',
+      'قیمت فروش (ریال)': old.isEmpty ? '' : '${old.first['price']}',
+    });
+    if (v == null) return;
+    final cost = number(v[v.length - 2]), price = number(v.last);
+    final id = r == null ? l.addProduct(v[0], v[1]) : r['id'] as int;
+    l.setPrice(id, cost, price);
   }
 
   Future<void> newInvoice() async {
@@ -149,7 +183,8 @@ class _AppState extends State<App> {
       final id = await pick(context, 'کالا',
           {for (final r in rows('SELECT * FROM product')) r['id'] as int: r['name'] as String});
       if (id == null || !mounted) break;
-      final v = await ask(context, 'ردیف', {'تعداد': '1', 'قیمت واحد (ریال)': '', 'تخفیف ردیف': '0'});
+      final price = rows('SELECT * FROM product_price').where((r) => r['product_id'] == id);
+      final v = await ask(context, 'ردیف', {'تعداد': '1', 'قیمت واحد (ریال)': sale && price.isNotEmpty ? '${price.first['price']}' : '', 'تخفیف ردیف': '0'});
       if (v == null) break;
       items.add((product: id, qty: (double.parse(latin(v[0])) * 1000).round(),
           price: number(v[1]), discount: number(v[2])));
@@ -258,17 +293,23 @@ class _AppState extends State<App> {
   @override
   Widget build(BuildContext context) {
     if (role == null) {
-      return Scaffold(body: Center(child: button('ورود', signIn)));
+      return Scaffold(body: Container(
+          decoration: BoxDecoration(gradient: gradient(palette[0])),
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            const Icon(Icons.water_drop, size: 96, color: Colors.white),
+            const Text('حسابداری و مدیریت فروش', style: TextStyle(color: Colors.white, fontSize: 22)),
+            const SizedBox(height: 40),
+            button('ورود', signIn),
+          ])));
     }
     final List<Widget> body = switch (tab) {
       0 => dashboard(),
       1 => [
-          button('کالای جدید', () async {
-            final v = await ask(context, 'کالا', {'نام': '', 'کد SKU': ''});
-            if (v != null) l.addProduct(v[0], v[1]);
-          }),
+          button('محصول جدید', () => productForm(null)),
           for (final r in rows('SELECT * FROM product'))
-            ListTile(title: Text('${r['name']}'), trailing: Text('موجودی ${(r['qty'] as int) / 1000}')),
+            tile(r['id'] as int, Icons.water_drop, '${r['name']}', 'موجودی ${(r['qty'] as int) / 1000}',
+                onTap: () => run(() => productForm(r))),
         ],
       2 => [
           button('شخص جدید', () async {
@@ -276,19 +317,26 @@ class _AppState extends State<App> {
             if (v != null) l.addParty(v[0], creditLimit: number(v[1]) == 0 ? null : number(v[1]));
           }),
           for (final r in rows('SELECT * FROM party'))
-            ListTile(title: Text('${r['name']}'), subtitle: Text('مانده ${money(l.balance(r['id'] as int))}'),
+            tile(r['id'] as int, Icons.person, '${r['name']}', 'مانده ${money(l.balance(r['id'] as int))}',
                 onTap: () => run(() => partyMenu(r['id'] as int))),
         ],
       3 => [
           button('فاکتور جدید', newInvoice),
           for (final r in rows('SELECT d.*,p.name FROM doc d JOIN party p ON p.id=d.party_id ORDER BY d.id DESC'))
-            ListTile(
+            Card(child: ListTile(
+                leading: CircleAvatar(
+                    backgroundColor: r['void'] == 1 ? Colors.grey : palette[r['sale'] == 1 ? 1 : 2],
+                    child: Icon(r['sale'] == 1 ? Icons.sell : Icons.shopping_cart, color: Colors.white)),
                 title: Text('${r['id']} - ${r['sale'] == 1 ? 'فروش' : 'خرید'} - ${r['name']}'),
                 subtitle: Text('${shamsi(DateTime.parse(r['at'] as String).toLocal())} | ${money(r['total'] as int)}'),
                 trailing: Text(r['void'] == 1 ? 'باطل' : 'مانده ${money(l.remaining(r['id'] as int))}'),
-                onTap: r['void'] == 1 ? null : () => run(() => invoiceMenu(r['id'] as int))),
+                onTap: r['void'] == 1 ? null : () => run(() => invoiceMenu(r['id'] as int)))),
         ],
       _ => [
+          if (role != 'seller') button('پرداخت هزینه تولید (مواد اولیه)', () async {
+            final v = await ask(context, 'هزینه تولید از صندوق', {'مبلغ': ''});
+            if (v != null) l.productionCost(number(v[0]));
+          }),
           if (role != 'seller') button('ثبت هزینه', () async {
             final kind = await pick(context, 'نوع هزینه', {true: 'مستقیم', false: 'عمومی'});
             if (kind == null || !mounted) return;
@@ -311,7 +359,10 @@ class _AppState extends State<App> {
         ],
     };
     return Scaffold(
-      appBar: AppBar(title: Text('${l.user} | ${shamsi(DateTime.now())}')),
+      appBar: AppBar(
+          foregroundColor: Colors.white,
+          flexibleSpace: Container(decoration: BoxDecoration(gradient: gradient(palette[tab]))),
+          title: Text('${l.user} | ${shamsi(DateTime.now())}')),
       body: ListView(padding: const EdgeInsets.all(8), children: body),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,

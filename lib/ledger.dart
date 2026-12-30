@@ -53,6 +53,19 @@ class Ledger {
     return id;
   });
 
+  /// Production cost and default sale price per unit.
+  void setPrice(int product, int cost, int price) => _tx(() {
+    _need(cost >= 0 && price >= 0, 'invalid price');
+    db.execute('INSERT OR REPLACE INTO product_price VALUES(?,?,?)', [product, cost, price]);
+    _audit('product.price', product, null, {'cost': cost, 'price': price});
+  });
+
+  /// Payment for raw materials and other production costs.
+  void productionCost(int amount, {int from = 1000}) => _tx(() {
+    _need(amount > 0, 'amount');
+    _post('expense', [(2400, amount, null, null), (from, -amount, null, null)]);
+  });
+
   int _post(String kind, List<_P> posts, {DateTime? at, int? doc, int? reversalOf}) {
     _need(posts.fold(0, (s, p) => s + p.$2) == 0, 'unbalanced');
     final id = _ins('INSERT INTO entry(at,kind,doc_id,reversal_of) VALUES(?,?,?,?)',
@@ -84,14 +97,24 @@ class Ledger {
     final doc = _ins('INSERT INTO doc(sale,party_id,at,total) VALUES(?,?,?,?)',
         [sale ? 1 : 0, party, _time(at), total]);
     var left = sum - discount + freight; // purchase: landed cost
-    var cogs = 0;
+    var cogs = 0, made = 0;
     for (var n = 0; n < items.length; n++) {
       final i = items[n];
       final p = db.select('SELECT qty,value FROM product WHERE id=?', [i.product]).first;
-      final qty = p['qty'] as int, value = p['value'] as int;
+      var qty = p['qty'] as int, value = p['value'] as int;
+      if (sale && i.qty > qty) { // manufactured to order
+        final short = i.qty - qty;
+        final unit = _one('SELECT MAX(cost) FROM product_price WHERE product_id=?', [i.product]);
+        _need(unit > 0, 'ابتدا در بخش کالا هزینه تولید این محصول را وارد کنید');
+        final c = mulDiv(short, unit, 1000);
+        db.execute('UPDATE product SET qty=qty+?,value=value+? WHERE id=?', [short, c, i.product]);
+        db.execute('INSERT INTO made VALUES(?,?,?,?)', [doc, i.product, short, c]);
+        qty += short;
+        value += c;
+        made += c;
+      }
       final int cost;
       if (sale) {
-        _need(i.qty <= qty, 'not enough stock');
         cost = i.qty == qty ? value : mulDiv(value, i.qty, qty);
         cogs += cost;
       } else {
@@ -108,7 +131,8 @@ class Ledger {
     _post('invoice', sale
         ? [(1100, total, party, doc), (4000, -(sum - discount), null, doc),
            (4100, -freight, null, doc), (2200, -tax, null, doc),
-           (5000, cogs, null, doc), (1200, -cogs, null, doc)]
+           (5000, cogs, null, doc), (1200, made - cogs, null, doc),
+           (2400, -made, null, doc)]
         : [(1200, total - tax, null, doc), (2200, tax, null, doc),
            (2100, -total, party, doc)],
         at: at, doc: doc);
@@ -174,6 +198,10 @@ class Ledger {
     for (final l in db.select('SELECT * FROM line WHERE doc_id=?', [doc])) {
       db.execute('UPDATE product SET qty=qty+?,value=value+? WHERE id=?',
           [sign * (l['qty'] as int), sign * (l['cost'] as int), l['product_id']]);
+    }
+    for (final m in db.select('SELECT * FROM made WHERE doc_id=?', [doc])) {
+      db.execute('UPDATE product SET qty=qty-?,value=value-? WHERE id=?',
+          [m['qty'], m['cost'], m['product_id']]);
     }
     _need(_one('SELECT COUNT(*) FROM product WHERE qty=0 AND value<>0') == 0, 'stock already used');
     final e = _one("SELECT id FROM entry WHERE doc_id=? AND kind='invoice'", [doc]);
