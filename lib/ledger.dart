@@ -66,6 +66,12 @@ class Ledger {
     _post('expense', [(2400, amount, null, null), (from, -amount, null, null)]);
   });
 
+  /// Cash, bank, capital, withdrawal, other income and bank fees.
+  void transfer(int from, int to, int amount) => _tx(() {
+    _need(amount > 0 && from != to, 'amount');
+    _post('transfer', [(to, amount, null, null), (from, -amount, null, null)]);
+  });
+
   int _post(String kind, List<_P> posts, {DateTime? at, int? doc, int? reversalOf}) {
     _need(posts.fold(0, (s, p) => s + p.$2) == 0, 'unbalanced');
     final id = _ins('INSERT INTO entry(at,kind,doc_id,reversal_of) VALUES(?,?,?,?)',
@@ -242,7 +248,7 @@ class Ledger {
         'SELECT SUM(credit-debit) FROM post p JOIN entry e ON e.id=p.entry_id WHERE $where AND e.at>=? AND e.at<=?',
         [_time(from), _time(to)]);
     final gross = sum('account IN(4000,4100,5000,5100)');
-    return (gross: gross, net: gross + sum('account=6000'));
+    return (gross: gross, net: gross + sum('account IN(6000,6100,4200)'));
   }
 
   void backup(String path) {

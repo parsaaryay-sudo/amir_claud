@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'extras.dart';
 import 'invoice_pdf.dart';
 import 'ledger.dart';
+import 'report_page.dart';
 import 'ui.dart';
 import 'util.dart';
 
@@ -19,8 +20,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   dbPath = '${(await getApplicationDocumentsDirectory()).path}/acc.db';
   l = Ledger(dbPath, '-')..initUsers();
+  loadUnit();
   ThemeData theme(Brightness b) => ThemeData(
-      fontFamily: 'Vazirmatn', colorSchemeSeed: const Color(0xff123a73), brightness: b);
+      fontFamily: 'Vazirmatn', colorSchemeSeed: const Color(0xff1d4ed8), brightness: b);
   runApp(MaterialApp(
     theme: theme(Brightness.light),
     darkTheme: theme(Brightness.dark),
@@ -31,8 +33,13 @@ Future<void> main() async {
   ));
 }
 
-String money(int v) => '${v.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',')} ریال';
-int number(String s) => int.parse(latin(s).replaceAll(',', ''));
+int unit = 1; // 1 rial, 10 toman
+bool external = false; // share sheet or file picker is open
+String get unitName => unit == 10 ? 'تومان' : 'ریال';
+void loadUnit() => unit = l.db.select("SELECT 1 FROM setting WHERE key='unit' AND value='10'").isEmpty ? 1 : 10;
+String edit(int v) => unit == 1 || v % 10 == 0 ? '${v ~/ unit}' : '${v / unit}';
+String money(int v) => '${edit(v).replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',')} $unitName';
+int number(String s) => (num.parse(latin(s).replaceAll(',', '')) * unit).round();
 
 /// Asks for all fields; none may be empty. Labels containing PIN are hidden.
 Future<List<String>?> ask(BuildContext context, String title, Map<String, String> fields) {
@@ -71,7 +78,6 @@ class App extends StatefulWidget {
 class _AppState extends State<App> {
   String? role;
   int tab = 0;
-  bool external = false; // share sheet or file picker is open
   late final AppLifecycleListener life;
   @override
   void initState() {
@@ -98,7 +104,7 @@ class _AppState extends State<App> {
       padding: const EdgeInsets.all(6),
       child: FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50),
-              backgroundColor: palette[text.length % palette.length], foregroundColor: Colors.white),
+              backgroundColor: palette[1], foregroundColor: Colors.white),
           onPressed: () => run(f), child: Text(text)));
 
   Future<void> signIn() async {
@@ -161,8 +167,8 @@ class _AppState extends State<App> {
         : l.db.select('SELECT * FROM product_price WHERE product_id=?', [r['id']]);
     final v = await ask(context, r == null ? 'محصول جدید' : '${r['name']}', {
       if (r == null) ...{'نام': '', 'کد SKU': ''},
-      'هزینه تولید هر واحد (ریال)': old.isEmpty ? '' : '${old.first['cost']}',
-      'قیمت فروش (ریال)': old.isEmpty ? '' : '${old.first['price']}',
+      'هزینه تولید هر واحد ($unitName)': old.isEmpty ? '' : edit(old.first['cost'] as int),
+      'قیمت فروش ($unitName)': old.isEmpty ? '' : edit(old.first['price'] as int),
     });
     if (v == null) return;
     final cost = number(v[v.length - 2]), price = number(v.last);
@@ -184,7 +190,7 @@ class _AppState extends State<App> {
           {for (final r in rows('SELECT * FROM product')) r['id'] as int: r['name'] as String});
       if (id == null || !mounted) break;
       final price = rows('SELECT * FROM product_price').where((r) => r['product_id'] == id);
-      final v = await ask(context, 'ردیف', {'تعداد': '1', 'قیمت واحد (ریال)': sale && price.isNotEmpty ? '${price.first['price']}' : '', 'تخفیف ردیف': '0'});
+      final v = await ask(context, 'ردیف', {'تعداد': '1', 'قیمت واحد ($unitName)': sale && price.isNotEmpty ? edit(price.first['price'] as int) : '', 'تخفیف ردیف': '0'});
       if (v == null) break;
       items.add((product: id, qty: (double.parse(latin(v[0])) * 1000).round(),
           price: number(v[1]), discount: number(v[2])));
@@ -223,8 +229,8 @@ class _AppState extends State<App> {
       return;
     }
     final v = await ask(context, 'مبلغ', a == 'adv'
-        ? {'مبلغ': '${l.remaining(id)}'}
-        : {'نقدی': '${l.remaining(id)}', 'بانک / کارت‌خوان': '0'});
+        ? {'مبلغ': edit(l.remaining(id))}
+        : {'نقدی': edit(l.remaining(id)), 'بانک / کارت‌خوان': '0'});
     if (v == null) return;
     if (a == 'adv') {
       l.applyAdvance(id, number(v[0]));
@@ -241,7 +247,7 @@ class _AppState extends State<App> {
     if (a == null || !mounted) return;
     if (a == 'adv') {
       final v = await ask(context, 'پیش‌دریافت', {'مبلغ': '', 'حساب (1000 صندوق، 1010 بانک)': '1000'});
-      if (v != null) l.advance(id, (account: number(v[1]), amount: number(v[0])));
+      if (v != null) l.advance(id, (account: int.parse(latin(v[1])), amount: number(v[0])));
       return;
     }
     final now = DateTime.now();
@@ -286,6 +292,7 @@ class _AppState extends State<App> {
       Ledger.restore(path, dbPath);
     } finally {
       l = Ledger(dbPath, '-')..initUsers();
+      loadUnit();
     }
     role = null;
   }
@@ -308,7 +315,7 @@ class _AppState extends State<App> {
       1 => [
           button('محصول جدید', () => productForm(null)),
           for (final r in rows('SELECT * FROM product'))
-            tile(r['id'] as int, Icons.water_drop, '${r['name']}', 'موجودی ${(r['qty'] as int) / 1000}',
+            tile(3, Icons.water_drop, '${r['name']}', 'موجودی ${(r['qty'] as int) / 1000}',
                 onTap: () => run(() => productForm(r))),
         ],
       2 => [
@@ -317,7 +324,7 @@ class _AppState extends State<App> {
             if (v != null) l.addParty(v[0], creditLimit: number(v[1]) == 0 ? null : number(v[1]));
           }),
           for (final r in rows('SELECT * FROM party'))
-            tile(r['id'] as int, Icons.person, '${r['name']}', 'مانده ${money(l.balance(r['id'] as int))}',
+            tile(1, Icons.person, '${r['name']}', 'مانده ${money(l.balance(r['id'] as int))}',
                 onTap: () => run(() => partyMenu(r['id'] as int))),
         ],
       3 => [
@@ -325,7 +332,7 @@ class _AppState extends State<App> {
           for (final r in rows('SELECT d.*,p.name FROM doc d JOIN party p ON p.id=d.party_id ORDER BY d.id DESC'))
             Card(child: ListTile(
                 leading: CircleAvatar(
-                    backgroundColor: r['void'] == 1 ? Colors.grey : palette[r['sale'] == 1 ? 1 : 2],
+                    backgroundColor: r['void'] == 1 ? Colors.grey : palette[r['sale'] == 1 ? 4 : 5],
                     child: Icon(r['sale'] == 1 ? Icons.sell : Icons.shopping_cart, color: Colors.white)),
                 title: Text('${r['id']} - ${r['sale'] == 1 ? 'فروش' : 'خرید'} - ${r['name']}'),
                 subtitle: Text('${shamsi(DateTime.parse(r['at'] as String).toLocal())} | ${money(r['total'] as int)}'),
@@ -342,6 +349,21 @@ class _AppState extends State<App> {
             if (kind == null || !mounted) return;
             final v = await ask(context, 'هزینه از صندوق', {'مبلغ': ''});
             if (v != null) l.expense(number(v[0]), direct: kind);
+          }),
+          if (role != 'seller') button('گزارش‌ها و خروجی Excel', () => openReports(context)),
+          if (role != 'seller') button('صندوق و بانک', () async {
+            final k = await pick(context, 'عملیات', {
+              (3000, 1000): 'واریز سرمایه', (1000, 3100): 'برداشت مالک',
+              (1000, 1010): 'واریز صندوق به بانک', (1010, 1000): 'برداشت بانک به صندوق',
+              (4200, 1000): 'درآمد متفرقه', (1010, 6100): 'کارمزد بانکی',
+            });
+            if (k == null || !mounted) return;
+            final v = await ask(context, 'مبلغ ($unitName)', {'مبلغ': ''});
+            if (v != null) l.transfer(k.$1, k.$2, number(v[0]));
+          }),
+          if (role == 'admin') button('واحد پول: $unitName (تغییر)', () async {
+            l.db.execute("INSERT OR REPLACE INTO setting VALUES('unit',?)", [unit == 1 ? '10' : '1']);
+            loadUnit();
           }),
           if (role != 'seller') button('چک‌ها', () => cheques(context)),
           if (role == 'admin') ...[

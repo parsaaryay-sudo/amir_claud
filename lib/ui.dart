@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-const palette = [Color(0xff2563eb), Color(0xff059669), Color(0xffd97706), Color(0xff7c3aed),
-  Color(0xffdb2777), Color(0xff0891b2), Color(0xffdc2626), Color(0xff4f46e5)];
+const palette = [Color(0xff1e3a8a), Color(0xff1d4ed8), Color(0xff0369a1), Color(0xff0e7490),
+  Color(0xff0f766e), Color(0xff3730a3), Color(0xff334155), Color(0xff2563eb)];
 
 LinearGradient gradient(Color c) => LinearGradient(
     begin: Alignment.topRight, end: Alignment.bottomLeft,
-    colors: [c, Color.lerp(c, const Color(0xff0f172a), .45)!]);
+    colors: [c, Color.lerp(c, const Color(0xff0f172a), .3)!]);
 
 Widget statCard(String title, String value, IconData icon, Color color) => Container(
     padding: const EdgeInsets.all(14),
@@ -35,7 +35,7 @@ Widget salesChart(List<({String label, int value})> days) {
               tween: Tween(begin: 0, end: days[i].value <= 0 ? 0 : days[i].value / top),
               duration: const Duration(milliseconds: 700),
               builder: (_, t, __) => Container(height: 4 + 110 * t, margin: const EdgeInsets.symmetric(horizontal: 5),
-                  decoration: BoxDecoration(gradient: gradient(palette[i]), borderRadius: BorderRadius.circular(8)))),
+                  decoration: BoxDecoration(gradient: gradient(palette[1]), borderRadius: BorderRadius.circular(8)))),
           Text(days[i].label, style: const TextStyle(fontSize: 11)),
         ])),
     ])),

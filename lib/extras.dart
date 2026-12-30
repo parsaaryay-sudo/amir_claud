@@ -12,7 +12,7 @@ Future<void> chequeForm(BuildContext context, {required bool incoming, required 
   final today = shamsi(DateTime.now());
   final v = await ask(context, incoming ? 'چک دریافتی' : 'چک پرداختی', {
     'شماره چک': '', 'بانک و شعبه': '', 'تاریخ صدور': today, 'تاریخ سررسید': today,
-    'مبلغ (ریال)': doc == null ? '' : '${l.remaining(doc)}',
+    'مبلغ ($unitName)': doc == null ? '' : edit(l.remaining(doc)),
   });
   if (v == null) return;
   l.addCheque(incoming: incoming, party: party, doc: doc, number: v[0], bank: v[1],
